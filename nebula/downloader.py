@@ -161,6 +161,12 @@ def gen_url(ip, branch, folder, filename, addl, url_template, source="artifactor
     if source == "cloudsmith":
         return None
     elif source == "artifactory":
+        if branch == "main" and "boot_partition" in url_template and "microblaze_images" in str(folder):
+            url = url_template.format(ip, branch, "", "")
+            folder = get_newest_folder(listFD(url[:-1])) + "/" + str(folder)
+            print(f"debug: microblaze folder constructed: {folder}")
+            return url_template.format(ip, branch, folder, filename)
+        
         if branch == "main":
             if bool(re.search("boot_partition", url_template)):
                 url = url_template.format(ip, branch, "", "")
@@ -627,6 +633,7 @@ class downloader(utils):
             if microblaze:
                 design_source_root = f"microblaze_images/{design_name}"
                 print(f"DEBUG: MicroBlaze design_source_root: {design_source_root}")
+                print
 
                 # get simpleImage
                 log.info("Getting simpleimage")
