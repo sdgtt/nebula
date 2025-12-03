@@ -718,7 +718,9 @@ class downloader(utils):
             except Exception as e:
                 log.warning(e)
                 build_info = None
-            get_gitsha(self.url, daily=False, build_info=build_info)
+            # skip get_gitsha for microblaze
+            if not microblaze:
+                get_gitsha(self.url, daily=False, build_info=build_info)
 
     def _get_files_hdl(self, hdl_folder, source, source_root, branch, hdl_output=False):
         design_source_root = hdl_folder
