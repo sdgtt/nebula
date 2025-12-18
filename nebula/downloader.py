@@ -161,12 +161,16 @@ def gen_url(ip, branch, folder, filename, addl, url_template, source="artifactor
     if source == "cloudsmith":
         return None
     elif source == "artifactory":
-        if branch == "main" and "boot_partition" in url_template and "microblaze_images" in str(folder):
+        if (
+            branch == "main"
+            and "boot_partition" in url_template
+            and "microblaze_images" in str(folder)
+        ):
             url = url_template.format(ip, branch, "", "")
             folder = get_newest_folder(listFD(url[:-1])) + "/" + str(folder)
             print(f"debug: microblaze folder constructed: {folder}")
             return url_template.format(ip, branch, folder, filename)
-        
+
         if branch == "main":
             if bool(re.search("boot_partition", url_template)):
                 url = url_template.format(ip, branch, "", "")
@@ -629,7 +633,7 @@ class downloader(utils):
                 )
             else:
                 url_template = "https://{}/artifactory/sdg-generic-development/boot_partition/{}/{}/{}"
-                
+
             if microblaze:
                 design_source_root = f"microblaze_images/{design_name}"
                 print(f"DEBUG: MicroBlaze design_source_root: {design_source_root}")
@@ -672,7 +676,9 @@ class downloader(utils):
                 )
 
                 if boot_subfolder is not None:
-                    design_source_root = os.path.join(reference_boot_folder, boot_subfolder)
+                    design_source_root = os.path.join(
+                        reference_boot_folder, boot_subfolder
+                    )
                 else:
                     design_source_root = reference_boot_folder
                 # Get BOOT.BIN
@@ -695,11 +701,13 @@ class downloader(utils):
                     branch,
                     url_template=url_template,
                 )
-    
+
                 # Get device tree
                 log.info("Getting " + dt)
                 if devicetree_subfolder is not None:
-                    design_source_root = reference_boot_folder + "/" + devicetree_subfolder
+                    design_source_root = (
+                        reference_boot_folder + "/" + devicetree_subfolder
+                    )
                 else:
                     design_source_root = reference_boot_folder
                 self._get_file(
@@ -819,7 +827,7 @@ class downloader(utils):
             else:
                 url_template = "https://{}/artifactory/sdg-generic-development/linux/releases/{}/{}/{}"
 
-        #if microblaze:
+        # if microblaze:
         #    if branch == "main":
         #        url_template = (
         #            "https://{}/artifactory/sdg-generic-development/boot_partition/{}/{}/{}")
@@ -847,8 +855,8 @@ class downloader(utils):
         #        branch,
         #        url_template=url_template,
         #    )
-        #else:
-        
+        # else:
+
         # Get files from linux folder
         # Get kernel
         log.info("Getting " + kernel)
@@ -1133,10 +1141,10 @@ class downloader(utils):
                 )
 
             if microblaze:
-                #hdl_branch = "master" if branch == "main" else branch
-                #self._get_files_hdl(
+                # hdl_branch = "master" if branch == "main" else branch
+                # self._get_files_hdl(
                 #    hdl_folder, source, source_root, hdl_branch, hdl_output=True
-                #)
+                # )
                 self._get_files_boot_partition(
                     reference_boot_folder,
                     devicetree_subfolder,
