@@ -50,8 +50,9 @@ class network(utils):
         self.ssh_timeout = 30
         self.board_name = board_name
 
-        self.microblaze_enable = any(
-            keyword in self.board_name.lower() for keyword in ["vc", "kc"]
+        # MicroBlaze boards are named after their carrier (e.g. kcu105_adrv9371x)
+        self.microblaze_enable = bool(
+            re.match(r"(kc705|kcu105|vc707|vcu118)_", (board_name or "").lower())
         )
 
     def ping_board(self, tries=10):
