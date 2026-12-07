@@ -597,6 +597,22 @@ class downloader(utils):
             version=version,
         )
 
+    def _microblaze_filenames(self):
+        """Return the MicroBlaze files to download for the target board.
+
+        Uses ``boot_filename`` from the downloader config (generated from the
+        Netbox ``Boot_filename`` field via template_micro_gen.yaml), and falls
+        back to the simpleImage and bitstream when it is not set.
+
+        :returns: List of filenames under ``microblaze_images/<design>``.
+        :rtype: list[str]
+        """
+        filenames = self.boot_filename
+        if isinstance(filenames, str):
+            filenames = filenames.split(",")
+        filenames = [str(f).strip() for f in (filenames or []) if str(f).strip()]
+        return filenames or ["simpleImage.strip", "system_top.bit"]
+
     def _get_files_boot_partition(
         self,
         reference_boot_folder,
@@ -613,6 +629,12 @@ class downloader(utils):
         url_template=None,
         version=None,
     ):
+        if source == "cloudsmith" and microblaze:
+            self.cloudsmith.download_microblaze_files(
+                branch, design_name, self._microblaze_filenames(), version=version
+            )
+            return
+
         if source == "cloudsmith":
             self._get_cloudsmith_file(
                 branch,
@@ -638,28 +660,17 @@ class downloader(utils):
                 design_source_root = f"microblaze_images/{design_name}"
                 print(f"DEBUG: MicroBlaze design_source_root: {design_source_root}")
 
-                # get simpleImage
-                log.info("Getting simpleimage")
-                simpleimage = "simpleImage.strip"
-                self._get_file(
-                    simpleimage,
-                    source,
-                    design_source_root,
-                    source_root,
-                    branch,
-                    url_template=url_template,
-                )
-                # get bitstream
-                log.info("Getting bitstream")
-                bitstream = "system_top.bit"
-                self._get_file(
-                    bitstream,
-                    source,
-                    design_source_root,
-                    source_root,
-                    branch,
-                    url_template=url_template,
-                )
+                # get simpleImage and bitstream
+                for filename in self._microblaze_filenames():
+                    log.info("Getting " + filename)
+                    self._get_file(
+                        filename,
+                        source,
+                        design_source_root,
+                        source_root,
+                        branch,
+                        url_template=url_template,
+                    )
             else:
 
                 log.info("Getting standard boot files")
@@ -1119,9 +1130,10 @@ class downloader(utils):
                     kernel,
                     kernel_root,
                     dt,
-                    design_name,
-                    microblaze,
-                    url_template,
+                    design_name=design_name,
+                    microblaze=microblaze,
+                    url_template=url_template,
+                    version=version,
                 )
 
             if rpi:

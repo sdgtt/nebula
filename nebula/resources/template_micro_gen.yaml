@@ -168,6 +168,12 @@ downloader-config:
     help: "Platform used of the no-os project"
     optional: True
     netbox_field: devices.custom_fields.platform
+  field_4:
+    name: boot_filename
+    default: null
+    help: "Comma separated list of boot files to download from the microblaze_images/<board> folder.\nEx: simpleImage.strip,system_top.bit (used when not set)"
+    optional: True
+    netbox_field: devices.custom_fields.Boot_filename
 netbox-config:
   field_1:
     name: netbox_server

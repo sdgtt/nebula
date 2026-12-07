@@ -126,3 +126,13 @@ vc707_fmcomms2-3:
   - address: /dev/serial/by-path/pci-0000:00:14.0-usb-0:6.1.1:1.0-port0
   - baudrate: '115200'
   - logfilename: vc707_fmcomms2-3_iio.log
+vcu118_ad9082:
+  board-config:
+  - board-name: vcu118_ad9082
+  - carrier: VCU118
+  - daughter: AD9082
+  downloader-config:
+  - reference_boot_folder: vcu118_ad9082
+  - boot_filename:
+    - simpleImage.strip
+    - system_top.bit

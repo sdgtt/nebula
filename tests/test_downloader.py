@@ -1,3 +1,4 @@
+import hashlib
 import importlib
 import os
 import shutil
@@ -195,7 +196,7 @@ def test_microblaze_downloader(downloader_fixture, board_name, branch, filetype)
     # assert os.path.isfile("outs/system_top.xsa")      # HDL file
     assert os.path.isfile("outs/system_top.bit")  # Bitstream
     assert os.path.isfile("outs/simpleImage.strip")  # MicroBlaze kernel
-    assert os.path.isfile("outs/properties.yaml")
+    # no properties.yaml: get_gitsha is skipped for MicroBlaze
     assert os.path.isfile("outs/hashes.txt")
 
     # Cleanup
@@ -371,6 +372,45 @@ def test_firmware_downloader_cloudsmith(
     file = [_ for _ in os.listdir("outs") if _.endswith(".zip")]
     assert len(file) == 1
     assert os.path.isfile("outs/hashes.txt")
+
+
+# =============================================================================
+# MicroBlaze Cloudsmith tests (need CLOUDSMITH_AUTH)
+# =============================================================================
+
+MICROBLAZE_YAML = os.path.join(
+    os.path.dirname(__file__), "nebula_config", "microblaze.yaml"
+)
+
+
+@pytest.mark.parametrize(
+    "board_name",
+    ["kcu105_adrv9371x"],
+)
+@pytest.mark.parametrize("branch", ["main"])
+def test_microblaze_downloader_cloudsmith(board_name, branch):
+    cloudsmith_auth = os.environ.get("CLOUDSMITH_AUTH")
+    if not cloudsmith_auth:
+        pytest.skip("CLOUDSMITH_AUTH environment variable not set")
+    d = downloader(
+        yamlfilename=MICROBLAZE_YAML,
+        board_name=board_name,
+        cloudsmith_auth=cloudsmith_auth,
+    )
+    d.download_boot_files(
+        board_name, source="cloudsmith", branch=branch, microblaze=True
+    )
+
+    files = ["simpleImage.strip", "system_top.bit"]
+    with open("outs/hashes.txt") as f:
+        entries = [line.strip().split(",", 1) for line in f if line.strip()]
+    assert sorted(name for name, _ in entries) == sorted(files)
+    for name, sha256 in entries:
+        path = os.path.join("outs", name)
+        assert os.path.isfile(path)
+        assert os.path.getsize(path) > 80  # same empty-file threshold as manager
+        with open(path, "rb") as f:
+            assert hashlib.sha256(f.read()).hexdigest() == sha256
 
 
 if __name__ == "__main__":

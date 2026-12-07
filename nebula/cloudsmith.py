@@ -622,3 +622,62 @@ class CloudsmithDownloader:
 
         os.makedirs("outs", exist_ok=True)
         self._download_file(url, os.path.join("outs", fw_filename))
+
+    def download_microblaze_files(self, branch, design_name, filenames, version=None):
+        """Download MicroBlaze boot files for a given design from Cloudsmith.
+
+        :param branch: Boot partition branch (e.g. ``"main"``).
+        :type branch: str
+        :param design_name: MicroBlaze design folder (e.g. ``"vcu118_ad9082"``).
+        :type design_name: str
+        :param filenames: Files to download (e.g. ``simpleImage.strip``,
+            ``system_top.bit``).
+        :type filenames: list[str]
+        :param version: Explicit version path override.
+        :type version: str or None
+        :raises Exception: If any of the files is missing from the build.
+        """
+        log.info("Getting MicroBlaze files (Cloudsmith)")
+
+        pkg_version = (
+            version.rstrip("/") + "/" if version else f"boot_partition/{branch}/"
+        )
+        version_prefix = self._get_latest_version_prefix(
+            pkg_version,
+            self.BOOT_PARTITION_REPO,
+        )
+
+        folder = f"{version_prefix}/microblaze_images/{design_name}"
+        name_filter = " OR ".join(f"name:{fn}" for fn in filenames)
+        query = f"version:{folder}* AND ({name_filter})"
+
+        _, filtered = self._query_and_filter(
+            query,
+            self.BOOT_PARTITION_REPO,
+            label="microblaze_files",
+            expected_filenames=set(filenames),
+        )
+
+        matches = {}
+        for filename in filenames:
+            matches[filename] = next(
+                (
+                    pkg
+                    for pkg in filtered
+                    if pkg.get("name") == filename
+                    and (pkg.get("version") or "").rstrip("/") == folder
+                ),
+                None,
+            )
+
+        missing = [fn for fn, pkg in matches.items() if pkg is None]
+        if missing:
+            raise Exception(
+                f"Missing MicroBlaze packages in {folder}: {', '.join(missing)}. "
+                f"Pin a build with --version boot_partition/{branch}/"
+                "<YYYY_MM_DD-HH_MM_SS>"
+            )
+
+        os.makedirs("outs", exist_ok=True)
+        for filename, pkg in matches.items():
+            self._download_and_verify(pkg, filename)
