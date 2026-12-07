@@ -1,14 +1,24 @@
 @startuml MicroBlaze Downloader Flow
 start
-:Check if source is "artifactory";
-:Prepare URL template for boot partition;
 :Check if microblaze is True;
 if (microblaze?) then (yes)
-  :Set design_source_root to microblaze_images/{design_name};
-  :Download simpleImage.strip using _get_file;
-  :Download system_top.bit using _get_file;
-  :Files saved to outs directory;
-  :(Optional) Fetch build info and git SHA;
+  :Files = boot_filename from downloader-config
+  (template_micro_gen.yaml / Netbox Boot_filename),
+  default simpleImage.strip, system_top.bit;
+  if (source?) then (cloudsmith)
+    :Initial query for the latest build
+    (version:boot_partition/{branch}* AND name:make_parameters.txt,
+    or --version when given);
+    :Query files in {build}/microblaze_images/{design_name};
+    :Keep exact folder matches only;
+    :Download and verify sha256 into outs (hashes.txt);
+  else (artifactory)
+    :Prepare URL template for boot partition;
+    :Set design_source_root to microblaze_images/{design_name};
+    :Download each file using _get_file (newest build folder);
+    :Fetch build info (get_gitsha skipped for MicroBlaze);
+  endif
+  :Files saved to outs directory (no properties.yaml);
   stop
 else (no)
   :[Other flow not shown];
