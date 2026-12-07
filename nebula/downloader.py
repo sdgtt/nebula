@@ -161,6 +161,16 @@ def gen_url(ip, branch, folder, filename, addl, url_template, source="artifactor
     if source == "cloudsmith":
         return None
     elif source == "artifactory":
+        if (
+            branch == "main"
+            and "boot_partition" in url_template
+            and "microblaze_images" in str(folder)
+        ):
+            url = url_template.format(ip, branch, "", "")
+            folder = get_newest_folder(listFD(url[:-1])) + "/" + str(folder)
+            print(f"debug: microblaze folder constructed: {folder}")
+            return url_template.format(ip, branch, folder, filename)
+
         if branch == "main":
             if bool(re.search("boot_partition", url_template)):
                 url = url_template.format(ip, branch, "", "")
@@ -587,6 +597,22 @@ class downloader(utils):
             version=version,
         )
 
+    def _microblaze_filenames(self):
+        """Return the MicroBlaze files to download for the target board.
+
+        Uses ``boot_filename`` from the downloader config (generated from the
+        Netbox ``Boot_filename`` field via template_micro_gen.yaml), and falls
+        back to the simpleImage and bitstream when it is not set.
+
+        :returns: List of filenames under ``microblaze_images/<design>``.
+        :rtype: list[str]
+        """
+        filenames = self.boot_filename
+        if isinstance(filenames, str):
+            filenames = filenames.split(",")
+        filenames = [str(f).strip() for f in (filenames or []) if str(f).strip()]
+        return filenames or ["simpleImage.strip", "system_top.bit"]
+
     def _get_files_boot_partition(
         self,
         reference_boot_folder,
@@ -598,9 +624,17 @@ class downloader(utils):
         kernel,
         kernel_root,
         dt,
+        design_name=None,
+        microblaze=False,
         url_template=None,
         version=None,
     ):
+        if source == "cloudsmith" and microblaze:
+            self.cloudsmith.download_microblaze_files(
+                branch, design_name, self._microblaze_filenames(), version=version
+            )
+            return
+
         if source == "cloudsmith":
             self._get_cloudsmith_file(
                 branch,
@@ -622,67 +656,89 @@ class downloader(utils):
             else:
                 url_template = "https://{}/artifactory/sdg-generic-development/boot_partition/{}/{}/{}"
 
-            log.info("Getting standard boot files")
-            # Get kernel
-            log.info("Getting " + kernel)
-            self._get_file(
-                kernel,
-                source,
-                kernel_root,
-                source_root,
-                branch,
-                url_template=url_template,
-            )
+            if microblaze:
+                design_source_root = f"microblaze_images/{design_name}"
+                print(f"DEBUG: MicroBlaze design_source_root: {design_source_root}")
 
-            if boot_subfolder is not None:
-                design_source_root = os.path.join(reference_boot_folder, boot_subfolder)
+                # get simpleImage and bitstream
+                for filename in self._microblaze_filenames():
+                    log.info("Getting " + filename)
+                    self._get_file(
+                        filename,
+                        source,
+                        design_source_root,
+                        source_root,
+                        branch,
+                        url_template=url_template,
+                    )
             else:
-                design_source_root = reference_boot_folder
-            # Get BOOT.BIN
-            log.info("Getting BOOT.BIN")
-            self._get_file(
-                "BOOT.BIN",
-                source,
-                design_source_root,
-                source_root,
-                branch,
-                url_template=url_template,
-            )
-            # Get support files (bootgen_sysfiles.tgz)
-            log.info("Getting support files")
-            self._get_file(
-                "bootgen_sysfiles.tgz",
-                source,
-                design_source_root,
-                source_root,
-                branch,
-                url_template=url_template,
-            )
 
-            # Get device tree
-            log.info("Getting " + dt)
-            if devicetree_subfolder is not None:
-                design_source_root = reference_boot_folder + "/" + devicetree_subfolder
-            else:
-                design_source_root = reference_boot_folder
-            self._get_file(
-                dt,
-                source,
-                design_source_root,
-                source_root,
-                branch,
-                url_template=url_template,
-            )
-        if source == "cloudsmith":
-            return None
-        elif source == "artifactory":
+                log.info("Getting standard boot files")
+                # Get kernel
+                log.info("Getting " + kernel)
+                self._get_file(
+                    kernel,
+                    source,
+                    kernel_root,
+                    source_root,
+                    branch,
+                    url_template=url_template,
+                )
+
+                if boot_subfolder is not None:
+                    design_source_root = os.path.join(
+                        reference_boot_folder, boot_subfolder
+                    )
+                else:
+                    design_source_root = reference_boot_folder
+                # Get BOOT.BIN
+                log.info("Getting BOOT.BIN")
+                self._get_file(
+                    "BOOT.BIN",
+                    source,
+                    design_source_root,
+                    source_root,
+                    branch,
+                    url_template=url_template,
+                )
+                # Get support files (bootgen_sysfiles.tgz)
+                log.info("Getting support files")
+                self._get_file(
+                    "bootgen_sysfiles.tgz",
+                    source,
+                    design_source_root,
+                    source_root,
+                    branch,
+                    url_template=url_template,
+                )
+
+                # Get device tree
+                log.info("Getting " + dt)
+                if devicetree_subfolder is not None:
+                    design_source_root = (
+                        reference_boot_folder + "/" + devicetree_subfolder
+                    )
+                else:
+                    design_source_root = reference_boot_folder
+                self._get_file(
+                    dt,
+                    source,
+                    design_source_root,
+                    source_root,
+                    branch,
+                    url_template=url_template,
+                )
+
+        if source == "artifactory":
             # check if info_txt is present
             try:
                 build_info = get_info_txt(url_template)
             except Exception as e:
                 log.warning(e)
                 build_info = None
-            get_gitsha(self.url, daily=False, build_info=build_info)
+            # skip get_gitsha for microblaze
+            if not microblaze:
+                get_gitsha(self.url, daily=False, build_info=build_info)
 
     def _get_files_hdl(self, hdl_folder, source, source_root, branch, hdl_output=False):
         design_source_root = hdl_folder
@@ -781,42 +837,28 @@ class downloader(utils):
             else:
                 url_template = "https://{}/artifactory/sdg-generic-development/linux/releases/{}/{}/{}"
 
-        if microblaze:
-            design_source_root = arch
-            log.info("Getting simpleimage")
-            simpleimage = "simpleImage." + design_name + ".strip"
-            self._get_file(
-                simpleimage,
-                source,
-                design_source_root,
-                source_root,
-                branch,
-                url_template=url_template,
-            )
-        else:
-            # Get files from linux folder
-            # Get kernel
-            log.info("Getting " + kernel)
-            self._get_file(
-                kernel,
-                source,
-                design_source_root,
-                source_root,
-                branch,
-                url_template=url_template,
-            )
-            # Get device tree
-            dt_dl = design_name + ".dtb"
-            log.info("Getting " + dt_dl)
-            design_source_root = arch
-            self._get_file(
-                dt_dl,
-                source,
-                design_source_root,
-                source_root,
-                branch,
-                url_template=url_template,
-            )
+        # Get kernel
+        log.info("Getting " + kernel)
+        self._get_file(
+            kernel,
+            source,
+            design_source_root,
+            source_root,
+            branch,
+            url_template=url_template,
+        )
+        # Get device tree
+        dt_dl = design_name + ".dtb"
+        log.info("Getting " + dt_dl)
+        design_source_root = arch
+        self._get_file(
+            dt_dl,
+            source,
+            design_source_root,
+            source_root,
+            branch,
+            url_template=url_template,
+        )
 
         if source == "artifactory":
             get_gitsha(self.url, daily=True, linux=True)
@@ -1078,19 +1120,20 @@ class downloader(utils):
                 )
 
             if microblaze:
-                self._get_files_hdl(
-                    hdl_folder, source, source_root, branch, hdl_output=True
-                )
-                self._get_files_linux(
-                    design_name,
+                self._get_files_boot_partition(
+                    reference_boot_folder,
+                    devicetree_subfolder,
+                    boot_subfolder,
                     source,
                     source_root,
                     branch,
                     kernel,
                     kernel_root,
                     dt,
-                    arch,
-                    microblaze,
+                    design_name=design_name,
+                    microblaze=microblaze,
+                    url_template=url_template,
+                    version=version,
                 )
 
             if rpi:
@@ -1117,6 +1160,8 @@ class downloader(utils):
                         kernel,
                         kernel_root,
                         dt,
+                        design_name,
+                        microblaze,
                         url_template=url_template,
                         version=version,
                     )
@@ -1197,7 +1242,7 @@ class downloader(utils):
         noos_project = self.no_os_project
         platform = self.platform
 
-        assert design_name in board_configs, "Invalid design name"
+        assert design_name in board_configs, f"Invalid design name {design_name}"
 
         if not firmware:
             matched = re.match("v[0-1].[0-9][0-9]", branch)
