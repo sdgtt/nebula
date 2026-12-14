@@ -19,7 +19,15 @@ def remove_file(files):
 @pytest.fixture(autouse=True)
 def run_around_tests():
     # Before test
-    files = ["dmesg.log", "dmesg_error.log", "dmesg_warn.log"]
+    files = [
+        "dmesg.log",
+        "dmesg_error.log",
+        "dmesg_warn.log",
+        "systemd_services.log",
+        "systemd_failed.log",
+        "systemd_inactive.log",
+        "systemd_enabled.log",
+    ]
     remove_file(files)
     yield
     # After test
@@ -110,6 +118,69 @@ def test_update_boot_partition_existing_files():
     n.update_boot_partition_existing_files(subfolder=board_name)
     time.sleep(60)
     n.check_board_booted()
+
+
+@pytest.mark.hardware
+def test_check_systemd():
+    config = os.path.join(
+        os.path.dirname(__file__), "nebula_config", "nebula-manager.yml"
+    )
+    n = network(yamlfilename=config, board_name="zynq-zc706-adv7511-ad9361-fmcomms5")
+    n.check_board_booted()
+    (e, logs) = n.check_systemd()
+
+    assert os.path.isfile("systemd_services.log")
+    assert os.path.isfile("systemd_failed.log")
+    assert os.path.isfile("systemd_inactive.log")
+    assert os.path.isfile("systemd_enabled.log")
+    assert e == (len(logs["failed"]) > 0)
+
+    # output was redirected on the DUT, so no pty \r\n or color codes
+    with open("systemd_services.log", newline="") as f:
+        services = f.read()
+    assert "\r" not in services
+    assert "\x1b[" not in services
+
+
+@pytest.mark.hardware
+def test_check_systemd_failed_unit(tmp_path):
+    config = os.path.join(
+        os.path.dirname(__file__), "nebula_config", "nebula-manager.yml"
+    )
+    n = network(yamlfilename=config, board_name="zynq-zc706-adv7511-ad9361-fmcomms5")
+    # plant a real failed transient unit on the DUT
+    n.run_ssh_command(
+        "systemctl reset-failed nebula-fail-test 2>/dev/null || true; "
+        "systemd-run --unit=nebula-fail-test /bin/false && sleep 1",
+        show_log=False,
+        print_result_to_file=False,
+    )
+    try:
+        (e, logs) = n.check_systemd()
+        assert e
+        assert "nebula-fail-test.service" in [u["unit"] for u in logs["failed"]]
+
+        # same failure is ignored once listed in the rejects file
+        rejects = tmp_path / "systemd_rejects.txt"
+        rejects.write_text("nebula-fail-test.service\n")
+        (e, logs) = n.check_systemd(rejects_file=str(rejects))
+        assert "nebula-fail-test.service" in [u["unit"] for u in logs["ignored"]]
+        assert "nebula-fail-test.service" not in [u["unit"] for u in logs["failed"]]
+    finally:
+        n.run_ssh_command(
+            "systemctl reset-failed nebula-fail-test || true",
+            show_log=False,
+            print_result_to_file=False,
+        )
+
+
+def test_check_systemd_skips_pluto():
+    # pluto has no systemd; nebula.yaml has no dutip for it, so any ssh would fail
+    config = os.path.join(os.path.dirname(__file__), "nebula_config", "nebula.yaml")
+    n = network(yamlfilename=config, board_name="pluto")
+
+    assert n.check_systemd() == (False, {})
+    assert not os.path.isfile("systemd_services.log")
 
 
 if __name__ == "__main__":
