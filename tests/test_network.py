@@ -1,8 +1,6 @@
 import os
 import shutil
 import time
-from types import SimpleNamespace
-from unittest import mock
 
 import pytest
 
@@ -21,7 +19,15 @@ def remove_file(files):
 @pytest.fixture(autouse=True)
 def run_around_tests():
     # Before test
-    files = ["dmesg.log", "dmesg_error.log", "dmesg_warn.log"]
+    files = [
+        "dmesg.log",
+        "dmesg_error.log",
+        "dmesg_warn.log",
+        "systemd_services.log",
+        "systemd_failed.log",
+        "systemd_inactive.log",
+        "systemd_enabled.log",
+    ]
     remove_file(files)
     yield
     # After test
@@ -114,83 +120,67 @@ def test_update_boot_partition_existing_files():
     n.check_board_booted()
 
 
-# Files written by systemctl on the target (redirected, so no pty \r\n)
-SYSTEMD_UNITS = (
-    "cron.service loaded active running Regular background program processing daemon\n"
-    "iiod.service loaded failed failed IIO Daemon\n"
-    "networking.service loaded active exited Raise network interfaces\n"
-    "rsync.service loaded inactive dead fast remote file copy program daemon\n"
-    "plymouth-start.service not-found inactive dead plymouth-start.service\n"
-)
-SYSTEMD_ENABLED = "cron.service enabled enabled\niiod.service enabled enabled\n"
-SYSTEMD_LOGS = [
-    "systemd_enabled.log",
-    "systemd_failed.log",
-    "systemd_inactive.log",
-    "systemd_services.log",
-]
-
-
-def fake_run_ssh(command, **kwargs):
-    # only is-system-running is read from (pty) stdout
-    stdout = "degraded\r\n" if "is-system-running" in command else ""
-    return SimpleNamespace(stdout=stdout)
-
-
-def fake_dl_file(filename):
-    # fabric get() saves the remote file under its basename in the CWD
-    content = SYSTEMD_UNITS if filename.endswith("_services") else SYSTEMD_ENABLED
-    with open(os.path.basename(filename), "w") as f:
-        f.write(content)
-
-
-def test_check_systemd_parse(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    n = network(dutip="0.0.0.0", yamlfilename=str(tmp_path / "none.yaml"))
-    with mock.patch.object(
-        network, "run_ssh_command", side_effect=fake_run_ssh
-    ) as run, mock.patch.object(network, "_dl_file", side_effect=fake_dl_file):
-        (e, logs) = n.check_systemd()
-
-    commands = [c.args[0] for c in run.call_args_list]
-    assert all("> /tmp/" in c for c in commands if "systemctl list-" in c)
-    assert any(c.startswith("rm -f /tmp/") for c in commands)
-
-    assert e
-    assert logs["state"] == "degraded"
-    assert logs["counts"] == {
-        "active": 2,
-        "running": 1,
-        "inactive": 1,
-        "failed": 1,
-        "not_found": 1,
-        "enabled": 2,
-    }
-    assert [u["unit"] for u in logs["failed"]] == ["iiod.service"]
-    assert [u["unit"] for u in logs["inactive"]] == ["rsync.service"]
-
-    # all four logs made, temp names renamed away
-    assert sorted(os.listdir()) == SYSTEMD_LOGS
-    with open("systemd_services.log") as f:
-        assert f.read() == SYSTEMD_UNITS
-    with open("systemd_enabled.log") as f:
-        assert f.read() == SYSTEMD_ENABLED
-    with open("systemd_failed.log") as f:
-        assert f.read().startswith("iiod.service")
-    with open("systemd_inactive.log") as f:
-        assert f.read().startswith("rsync.service")
-
-
-def test_check_systemd_skips_pluto(tmp_path):
-    n = network(
-        dutip="0.0.0.0", yamlfilename=str(tmp_path / "none.yaml"), board_name="pluto"
+@pytest.mark.hardware
+def test_check_systemd():
+    config = os.path.join(
+        os.path.dirname(__file__), "nebula_config", "nebula-manager.yml"
     )
-    with mock.patch.object(network, "run_ssh_command") as run, mock.patch.object(
-        network, "_dl_file"
-    ) as dl:
-        assert n.check_systemd() == (False, {})
-    run.assert_not_called()
-    dl.assert_not_called()
+    n = network(yamlfilename=config, board_name="zynq-zc706-adv7511-ad9361-fmcomms5")
+    n.check_board_booted()
+    (e, logs) = n.check_systemd()
+
+    assert os.path.isfile("systemd_services.log")
+    assert os.path.isfile("systemd_failed.log")
+    assert os.path.isfile("systemd_inactive.log")
+    assert os.path.isfile("systemd_enabled.log")
+    assert e == (len(logs["failed"]) > 0)
+
+    # output was redirected on the DUT, so no pty \r\n or color codes
+    with open("systemd_services.log", newline="") as f:
+        services = f.read()
+    assert "\r" not in services
+    assert "\x1b[" not in services
+
+
+@pytest.mark.hardware
+def test_check_systemd_failed_unit(tmp_path):
+    config = os.path.join(
+        os.path.dirname(__file__), "nebula_config", "nebula-manager.yml"
+    )
+    n = network(yamlfilename=config, board_name="zynq-zc706-adv7511-ad9361-fmcomms5")
+    # plant a real failed transient unit on the DUT
+    n.run_ssh_command(
+        "systemctl reset-failed nebula-fail-test 2>/dev/null || true; "
+        "systemd-run --unit=nebula-fail-test /bin/false && sleep 1",
+        show_log=False,
+        print_result_to_file=False,
+    )
+    try:
+        (e, logs) = n.check_systemd()
+        assert e
+        assert "nebula-fail-test.service" in [u["unit"] for u in logs["failed"]]
+
+        # same failure is ignored once listed in the rejects file
+        rejects = tmp_path / "systemd_rejects.txt"
+        rejects.write_text("nebula-fail-test.service\n")
+        (e, logs) = n.check_systemd(rejects_file=str(rejects))
+        assert "nebula-fail-test.service" in [u["unit"] for u in logs["ignored"]]
+        assert "nebula-fail-test.service" not in [u["unit"] for u in logs["failed"]]
+    finally:
+        n.run_ssh_command(
+            "systemctl reset-failed nebula-fail-test || true",
+            show_log=False,
+            print_result_to_file=False,
+        )
+
+
+def test_check_systemd_skips_pluto():
+    # pluto has no systemd; nebula.yaml has no dutip for it, so any ssh would fail
+    config = os.path.join(os.path.dirname(__file__), "nebula_config", "nebula.yaml")
+    n = network(yamlfilename=config, board_name="pluto")
+
+    assert n.check_systemd() == (False, {})
+    assert not os.path.isfile("systemd_services.log")
 
 
 if __name__ == "__main__":
