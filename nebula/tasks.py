@@ -1325,7 +1325,7 @@ def check_systemd(c, ip, user="root", password="analog", board_name=None):
     """Collect and parse remote board's systemd service states
     Four log files will be produced:
         systemd_services.log - All service units
-        systemd_failed.log - Failed services only
+        systemd_failed.log - Failed services, excluding those in systemd_rejects.txt
         systemd_inactive.log - Inactive services only
         systemd_enabled.log - Enabled service unit files
     """

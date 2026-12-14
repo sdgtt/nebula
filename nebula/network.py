@@ -389,13 +389,18 @@ class network(utils):
         logs = {"log": all_log, "warn": warn_log, "error": error_log_filetered}
         return len(error_log_filetered) > 0, logs
 
-    def check_systemd(self):
-        """check_systemd:
-        Collect and parse remote board's systemd service states
+    def check_systemd(self, rejects_file=None):
+        """Collect and parse remote board's systemd service states.
 
-        return:
-            status: True if failed services found, False otherwise
-            logs: dict with system state, counts and per-state unit lists
+        Failed units listed in the rejects file are ignored. An empty rejects
+        file ignores nothing.
+
+        :param rejects_file: Path to a file with one unit name per line to
+            ignore when failed. Defaults to resources/systemd_rejects.txt
+        :type rejects_file: str
+        :returns: True if failed services were found (False otherwise), and a
+            dict with the system state, counts and per-state unit lists
+        :rtype: tuple(bool, dict)
         """
         if self.board_name in ("pluto", "m2k"):
             log.info(f"systemd not available on {self.board_name}, skipping check")
@@ -410,7 +415,9 @@ class network(utils):
         # Redirect to files so systemctl doesn't see the ssh pty
         # (no colors, no width truncation, no \r\n line endings)
         opts = "--type=service --plain --no-legend --no-pager"
-        self.run_ssh_command(f"systemctl list-units --all {opts} > {tmp_filename_units}")
+        self.run_ssh_command(
+            f"systemctl list-units --all {opts} > {tmp_filename_units}"
+        )
         self.run_ssh_command(
             f"systemctl list-unit-files --state=enabled {opts} > {tmp_filename_enabled}"
         )
@@ -450,14 +457,17 @@ class network(utils):
             u for u in units if u["active"] == "inactive" and u["load"] != "not-found"
         ]
 
-        # TODO: enable once systemd_rejects.txt is finalized
-        # path = pathlib.Path(__file__).parent.absolute()
-        # res = os.path.join(path, "resources", "systemd_rejects.txt")
-        # with open(res) as f:
-        #     systemd_rejects = [s.strip() for s in f if s.strip()]
-        # failed = [u for u in failed if u["unit"] not in systemd_rejects]
+        # Ignore known failures listed in systemd_rejects.txt (empty file: ignore nothing)
+        if not rejects_file:
+            path = pathlib.Path(__file__).parent.absolute()
+            rejects_file = os.path.join(path, "resources", "systemd_rejects.txt")
+        with open(rejects_file) as f:
+            systemd_rejects = [s.strip() for s in f if s.strip()]
+        ignored = [u for u in failed if u["unit"] in systemd_rejects]
+        failed = [u for u in failed if u["unit"] not in systemd_rejects]
 
-        # TODO: enable once required services per board are defined
+        # TODO: required services per board need config generation / Netbox
+        # changes; excluded for now
         # required_services = []
         # active_units = {u["unit"] for u in units if u["active"] == "active"}
         # missing_required = [s for s in required_services if s not in active_units]
@@ -467,6 +477,7 @@ class network(utils):
             "running": sum(u["sub"] == "running" for u in units),
             "inactive": len(inactive),
             "failed": len(failed),
+            "ignored": len(ignored),
             "not_found": sum(u["load"] == "not-found" for u in units),
             "enabled": len(enabled),
         }
@@ -481,12 +492,18 @@ class network(utils):
         )
         if failed:
             log.info("Failed systemd services: " + ", ".join(u["unit"] for u in failed))
+        if ignored:
+            log.info(
+                "Ignored known failed systemd services: "
+                + ", ".join(u["unit"] for u in ignored)
+            )
 
         logs = {
             "state": state,
             "counts": counts,
             "units": units,
             "failed": failed,
+            "ignored": ignored,
             "inactive": inactive,
             "enabled": enabled,
         }
